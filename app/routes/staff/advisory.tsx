@@ -7,7 +7,11 @@ import { requireStaff } from "~/lib/http.server";
 import { POSITION_LABELS } from "~/lib/labels";
 import { STATUS_LABELS, type AppStatus } from "~/modules/applications/workflow";
 import { ADVISORY_LABELS, type AdvisoryRecommendation } from "~/modules/reviews/advisory-labels";
-import { advisoryApplicationList, parseAdvisoryFilters } from "~/modules/reviews/advisory.server";
+import {
+  advisoryApplicationList,
+  parseAdvisoryFilters,
+  type AdvisoryRound,
+} from "~/modules/reviews/advisory.server";
 import { PAGE_SIZES } from "~/modules/reporting/constants";
 import { formatYearsMonths, splitMonths } from "~/modules/forms/experience";
 
@@ -38,6 +42,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   const user = requireStaff(context, request, "advisory:review");
   const url = new URL(request.url);
   const filters = parseAdvisoryFilters(url.searchParams);
+  const round: AdvisoryRound = url.searchParams.get("round") === "2" ? 2 : 1;
 
   const { apps, departments, counts, pagination } = await advisoryApplicationList(
     user,
@@ -49,6 +54,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     },
     filters.page,
     filters.size,
+    round,
   );
 
   return {
@@ -61,6 +67,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
       position: filters.position,
       department: filters.departmentId,
       tab: filters.tab,
+      round,
     },
   };
 }
@@ -110,7 +117,11 @@ export default function AdvisoryIndex({ loaderData }: Route.ComponentProps) {
       <PageHeader
         eyebrow="External advisory"
         title="Advisory review"
-        description="Every applicant whose HOD review is complete, across all departments. Read the application and documents, then record your advisory opinion with a rating. Your opinion does not change the application status; the Dean / Principal makes the final decision."
+        description={
+          q.round === 2
+            ? "A second look, for applications where the Dean / Principal has made a final decision. Your opinion still does not change the application status."
+            : "Every applicant whose HOD review is complete, in your assigned department(s). Read the application and documents, then record your advisory opinion with a rating. Your opinion does not change the application status; the Dean / Principal makes the final decision."
+        }
         actions={
           counts.reviewed > 0 && (
             <a href="/staff/advisory/export.csv" className="btn-secondary">
@@ -119,6 +130,23 @@ export default function AdvisoryIndex({ loaderData }: Route.ComponentProps) {
           )
         }
       />
+
+      <div className="flex gap-2" role="tablist" aria-label="Review round">
+        <Link
+          to={withFilter({ round: null })}
+          aria-current={q.round === 1 ? "page" : undefined}
+          className={q.round === 1 ? "btn-primary px-4 py-2 text-sm" : "btn-secondary px-4 py-2 text-sm"}
+        >
+          Round 1 — after HOD review
+        </Link>
+        <Link
+          to={withFilter({ round: 2 })}
+          aria-current={q.round === 2 ? "page" : undefined}
+          className={q.round === 2 ? "btn-primary px-4 py-2 text-sm" : "btn-secondary px-4 py-2 text-sm"}
+        >
+          Round 2 — after final decision
+        </Link>
+      </div>
 
       <section className="grid grid-cols-2 gap-3 md:grid-cols-3" aria-label="Totals">
         <StatTile label="In your scope" value={counts.total} icon={FileText} accent="blue" />

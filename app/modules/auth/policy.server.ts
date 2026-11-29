@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { ForbiddenError, UnauthenticatedError } from "~/modules/core/errors";
 import {
+  advisorDepartments,
   hasPermission,
   hodDepartments,
   isAdmin,
@@ -45,7 +46,8 @@ export function staffApplicationScope(user: SessionUser): Prisma.ApplicationWher
         },
       ]
     : [];
-  const advisor = isAdvisor(user.grants) ? [advisoryApplicationScope()] : [];
+  const advisorDepts = advisorDepartments(user.grants);
+  const advisor = isAdvisor(user.grants) ? [advisoryApplicationScope(advisorDepts)] : [];
   if (!hod.length && !advisor.length) return null;
   return hod.length && advisor.length ? { OR: [...hod, ...advisor] } : (hod[0] ?? advisor[0])!;
 }
@@ -60,9 +62,16 @@ export const ADVISORY_STATUSES = [
   "APPROVED",
 ] as const;
 
-/** External advisor scope: every applicant whose HOD review is complete (all departments). */
-export function advisoryApplicationScope(): Prisma.ApplicationWhereInput {
-  return { status: { in: [...ADVISORY_STATUSES] } };
+/**
+ * External advisor scope: applicants whose HOD review is complete, within the department(s) she is
+ * assigned to — the same department boundary a HOD has, and (like a HOD) never research applications,
+ * which have no department. An advisor with no department assigned yet sees nothing.
+ */
+export function advisoryApplicationScope(departmentIds: string[]): Prisma.ApplicationWhereInput {
+  if (!departmentIds.length) return { id: "" };
+  return {
+    AND: [{ status: { in: [...ADVISORY_STATUSES] } }, { vacancy: { departmentId: { in: departmentIds } } }],
+  };
 }
 
 /** True for Super Admin, Admin and HR (institution-wide recruitment office access). */

@@ -1,9 +1,10 @@
 import { Form, Link, redirect, useSearchParams } from "react-router";
-import { ArrowLeftRight, CheckCircle2, Clock, FileText } from "lucide-react";
+import { ArrowLeftRight, CheckCircle2, Clock, FileText, Trophy } from "lucide-react";
 import type { Position, Prisma } from "@prisma/client";
 import type { Route } from "./+types/review";
 import { Badge, formatDate, statusTone } from "~/components/forms";
 import { EmptyState, FilterSelect, PageHeader, StatTile, Tabs } from "~/components/staff";
+import { StarRatingView } from "~/components/star-rating";
 import { requireStaff } from "~/lib/http.server";
 import { POSITION_LABELS } from "~/lib/labels";
 import { STATUS_LABELS, type AppStatus } from "~/modules/applications/workflow";
@@ -20,6 +21,7 @@ export const meta: Route.MetaFunction = () => [
 const TABS = [
   ["pending", "Waiting for your decision"],
   ["decided", "Decided"],
+  ["ranked", "Ranking"],
   ["all", "All"],
 ] as const;
 
@@ -53,15 +55,17 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   const baseScope = hodScope(user);
 
   // Overall department counts for summary tiles & tab badges
-  const [totalCount, pendingCount, decidedCount, acceptedCount, otherDecidedCount] = await Promise.all([
-    prisma.application.count({ where: baseScope }),
-    prisma.application.count({ where: { AND: [baseScope, { status: "ASSIGNED_TO_HOD" }] } }),
-    prisma.application.count({ where: { AND: [baseScope, { status: { not: "ASSIGNED_TO_HOD" } }] } }),
-    prisma.application.count({ where: { AND: [baseScope, { hodDecision: "ACCEPT" }] } }),
-    prisma.application.count({
-      where: { AND: [baseScope, { hodDecision: { in: ["RECOMMEND_CHANGE", "REJECT"] } }] },
-    }),
-  ]);
+  const [totalCount, pendingCount, decidedCount, acceptedCount, otherDecidedCount, ratedCount] =
+    await Promise.all([
+      prisma.application.count({ where: baseScope }),
+      prisma.application.count({ where: { AND: [baseScope, { status: "ASSIGNED_TO_HOD" }] } }),
+      prisma.application.count({ where: { AND: [baseScope, { status: { not: "ASSIGNED_TO_HOD" } }] } }),
+      prisma.application.count({ where: { AND: [baseScope, { hodDecision: "ACCEPT" }] } }),
+      prisma.application.count({
+        where: { AND: [baseScope, { hodDecision: { in: ["RECOMMEND_CHANGE", "REJECT"] } }] },
+      }),
+      prisma.application.count({ where: { AND: [baseScope, { hodRating: { not: null } }] } }),
+    ]);
 
   // Composable filter query
   const andClauses: Prisma.ApplicationWhereInput[] = [baseScope];
@@ -70,6 +74,10 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     andClauses.push({ status: "ASSIGNED_TO_HOD" });
   } else if (tab === "decided") {
     andClauses.push({ status: { not: "ASSIGNED_TO_HOD" } });
+  } else if (tab === "ranked") {
+    // Ranking only makes sense for candidates the HOD actually rated — same star rating given
+    // alongside the decision, not a separate step.
+    andClauses.push({ hodRating: { not: null } });
   }
 
   if (pos && (pos === "ASSISTANT_PROFESSOR" || pos === "ASSOCIATE_PROFESSOR" || pos === "PROFESSOR")) {
@@ -103,7 +111,10 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 
   const apps = await prisma.application.findMany({
     where: { AND: andClauses },
-    orderBy: [{ status: "asc" }, { referenceNo: "asc" }],
+    orderBy:
+      tab === "ranked"
+        ? [{ hodRating: "desc" }, { submittedAt: "asc" }]
+        : [{ status: "asc" }, { referenceNo: "asc" }],
     select: {
       id: true,
       referenceNo: true,
@@ -111,6 +122,8 @@ export async function loader({ request, context }: Route.LoaderArgs) {
       appliedPosition: true,
       effectivePosition: true,
       hodDecision: true,
+      hodRating: true,
+      submittedAt: true,
       assignedAt: true,
       vacancy: {
         select: { position: true, researchPositionTitle: true, department: { select: { name: true } } },
@@ -150,6 +163,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
       decided: decidedCount,
       accepted: acceptedCount,
       otherDecided: otherDecidedCount,
+      ranked: ratedCount,
     },
     q: {
       search,
@@ -300,7 +314,14 @@ export default function HodReview({ loaderData }: Route.ComponentProps) {
           to: withParams({ tab: k }),
           label: l,
           active: k === q.tab,
-          count: k === "pending" ? counts.pending : k === "decided" ? counts.decided : counts.total,
+          count:
+            k === "pending"
+              ? counts.pending
+              : k === "decided"
+                ? counts.decided
+                : k === "ranked"
+                  ? counts.ranked
+                  : counts.total,
         }))}
       />
 
@@ -328,6 +349,8 @@ export default function HodReview({ loaderData }: Route.ComponentProps) {
             <p>Applications appear here when the Admin or HR – N4 Section assigns them to you.</p>
           )}
         </EmptyState>
+      ) : q.tab === "ranked" ? (
+        <RankedList apps={apps} />
       ) : (
         <div className="card overflow-x-auto p-0">
           <table className="table">
@@ -398,6 +421,94 @@ export default function HodReview({ loaderData }: Route.ComponentProps) {
           </table>
         </div>
       )}
+    </div>
+  );
+}
+
+type RankedApp = Route.ComponentProps["loaderData"]["apps"][number];
+
+const RANK_MEDAL: Record<number, string> = { 1: "🥇", 2: "🥈", 3: "🥉" };
+
+/**
+ * Candidates ranked by the star rating given alongside the HOD's decision — grouped by the post
+ * applied for, since comparing an Assistant Professor candidate against a Professor candidate
+ * isn't meaningful. Ties (equal rating) keep whoever applied first ahead, so the order is always
+ * the same on every visit.
+ */
+function RankedList({ apps }: { apps: RankedApp[] }) {
+  const groups = new Map<string, RankedApp[]>();
+  for (const a of apps) {
+    const applied = a.appliedPosition ?? a.vacancy.position;
+    const label = applied
+      ? (POSITION_LABELS[applied] ?? applied)
+      : (a.vacancy.researchPositionTitle ?? "Research");
+    groups.set(label, [...(groups.get(label) ?? []), a]);
+  }
+  return (
+    <div className="space-y-6">
+      {[...groups.entries()].map(([label, list]) => (
+        <section key={label} className="card space-y-3 p-5" aria-labelledby={`rank-${label}`}>
+          <h2 id={`rank-${label}`} className="flex items-center gap-2 text-lg">
+            <Trophy className="h-5 w-5 text-brand-600" aria-hidden="true" />
+            {label}
+            <span className="text-sm font-normal text-muted">
+              {list.length} candidate{list.length === 1 ? "" : "s"}
+            </span>
+          </h2>
+          <ol className="space-y-2">
+            {list.map((a, i) => {
+              const rank = i + 1;
+              const r = a.currentRevision;
+              return (
+                <li
+                  key={a.id}
+                  className="flex flex-wrap items-center gap-4 rounded-xl border border-line bg-paper p-3"
+                >
+                  <span
+                    className={`grid h-10 w-10 shrink-0 place-items-center rounded-full text-base font-bold ${
+                      rank <= 3 ? "bg-warning-50 text-warning" : "bg-soft text-muted"
+                    }`}
+                    aria-hidden="true"
+                  >
+                    {RANK_MEDAL[rank] ?? `#${rank}`}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-semibold">{r?.candidateName}</p>
+                    <p className="truncate text-xs text-muted">
+                      {a.referenceNo} · {r?.qualifications[0]?.degree ?? "—"}
+                      {r?.totalExperienceMonths != null &&
+                        ` · ${formatYearsMonths(splitMonths(r.totalExperienceMonths))} experience`}
+                    </p>
+                  </div>
+                  <StarRatingView value={a.hodRating} />
+                  <Badge
+                    tone={
+                      a.hodDecision === "ACCEPT"
+                        ? "success"
+                        : a.hodDecision === "REJECT"
+                          ? "danger"
+                          : "warning"
+                    }
+                  >
+                    {a.hodDecision === "ACCEPT"
+                      ? "Accepted"
+                      : a.hodDecision === "REJECT"
+                        ? "Rejected"
+                        : "Position change"}
+                  </Badge>
+                  <Link
+                    to={`/staff/applications/${a.id}`}
+                    state={{ back: "/staff/review?tab=ranked" }}
+                    className="btn-secondary px-3 py-1.5 text-sm whitespace-nowrap"
+                  >
+                    View
+                  </Link>
+                </li>
+              );
+            })}
+          </ol>
+        </section>
+      ))}
     </div>
   );
 }

@@ -158,8 +158,10 @@ enum GeneratedKind {
 enum ReviewStage {
   HR
   DEPARTMENT
-  /// External advisor opinion, recorded after the HOD review. Does not change the application status.
+  /// External advisor's first opinion, recorded after the HOD review. Does not change status.
   ADVISORY
+  /// External advisor's second look, after the Dean / Principal's final decision. Does not change status.
+  ADVISORY_2
 }
 
 enum Recommendation {

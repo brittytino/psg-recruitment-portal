@@ -1,6 +1,7 @@
-import type { Position, Prisma } from "@prisma/client";
+import type { Position, Prisma, ReviewStage } from "@prisma/client";
 import { z } from "zod";
 import { audit } from "~/modules/audit/audit.server";
+import { advisorDepartments } from "~/modules/auth/permissions";
 import { advisoryApplicationScope, requirePermission } from "~/modules/auth/policy.server";
 import type { SessionUser } from "~/modules/auth/session.server";
 import { prisma } from "~/modules/core/db.server";
@@ -8,12 +9,17 @@ import { NotFoundError, ValidationError } from "~/modules/core/errors";
 import { DEFAULT_PAGE_SIZE, PAGE_SIZES } from "~/modules/reporting/constants";
 
 /**
- * External advisor opinion. Advisors read every applicant whose HOD review is complete and record
- * one advisory opinion per application. The opinion is advisory only: it never changes the
- * application status, which stays with the Dean / Principal.
+ * External advisor opinion. Advisors are assigned to department(s), like a HOD, and within them
+ * read every applicant whose HOD review is complete and record one advisory opinion (round 1).
+ * Once the Dean / Principal has made a final decision, the same advisor may give a second opinion
+ * (round 2) on the same application. Neither opinion ever changes the application status, which
+ * stays with the Dean / Principal.
  */
 
 import { ADVISORY_RECOMMENDATIONS } from "./advisory-labels";
+
+export type AdvisoryRound = 1 | 2;
+const roundStage = (round: AdvisoryRound): ReviewStage => (round === 2 ? "ADVISORY_2" : "ADVISORY");
 
 const advisorySchema = z.object({
   /** Optional 1–5 star rating, as for the HOD ("" = not rated). */
@@ -60,19 +66,27 @@ export function parseAdvisoryFilters(params: URLSearchParams): AdvisoryListQuery
   };
 }
 
-const notYetReviewed = (reviewerId: string): Prisma.ApplicationWhereInput => ({
-  reviews: { none: { stage: "ADVISORY", reviewerId } },
+const notYetReviewed = (reviewerId: string, round: AdvisoryRound): Prisma.ApplicationWhereInput => ({
+  reviews: { none: { stage: roundStage(round), reviewerId } },
 });
-const alreadyReviewed = (reviewerId: string): Prisma.ApplicationWhereInput => ({
-  reviews: { some: { stage: "ADVISORY", reviewerId } },
+const alreadyReviewed = (reviewerId: string, round: AdvisoryRound): Prisma.ApplicationWhereInput => ({
+  reviews: { some: { stage: roundStage(round), reviewerId } },
 });
+/** Round 2 only makes sense once the Dean / Principal has actually decided the application. */
+const round2Eligible: Prisma.ApplicationWhereInput = { finalDecision: { not: null } };
 
 /** The filtered `where` clause shared by the list, the queue (prev/next) and the counts. */
-function advisoryWhere(reviewerId: string, filters: AdvisoryListFilters): Prisma.ApplicationWhereInput {
-  const andClauses: Prisma.ApplicationWhereInput[] = [advisoryApplicationScope()];
+function advisoryWhere(
+  reviewerId: string,
+  departmentIds: string[],
+  round: AdvisoryRound,
+  filters: AdvisoryListFilters,
+): Prisma.ApplicationWhereInput {
+  const andClauses: Prisma.ApplicationWhereInput[] = [advisoryApplicationScope(departmentIds)];
+  if (round === 2) andClauses.push(round2Eligible);
   const tab = filters.tab ?? "awaiting";
-  if (tab === "awaiting") andClauses.push(notYetReviewed(reviewerId));
-  else if (tab === "reviewed") andClauses.push(alreadyReviewed(reviewerId));
+  if (tab === "awaiting") andClauses.push(notYetReviewed(reviewerId, round));
+  else if (tab === "reviewed") andClauses.push(alreadyReviewed(reviewerId, round));
 
   if (filters.departmentId) andClauses.push({ departmentId: filters.departmentId });
 
@@ -121,15 +135,20 @@ export async function advisoryApplicationList(
   filters: AdvisoryListFilters = {},
   page = 1,
   size: number = DEFAULT_PAGE_SIZE,
+  round: AdvisoryRound = 1,
 ) {
   const u = requirePermission(user, "advisory:review");
-  const baseScope = advisoryApplicationScope();
-  const where = advisoryWhere(u.id, filters);
+  const depts = advisorDepartments(u.grants);
+  const baseScope: Prisma.ApplicationWhereInput =
+    round === 2
+      ? { AND: [advisoryApplicationScope(depts), round2Eligible] }
+      : advisoryApplicationScope(depts);
+  const where = advisoryWhere(u.id, depts, round, filters);
 
   const [total, awaiting, reviewed, filteredTotal, departmentRecords] = await Promise.all([
     prisma.application.count({ where: baseScope }),
-    prisma.application.count({ where: { AND: [baseScope, notYetReviewed(u.id)] } }),
-    prisma.application.count({ where: { AND: [baseScope, alreadyReviewed(u.id)] } }),
+    prisma.application.count({ where: { AND: [baseScope, notYetReviewed(u.id, round)] } }),
+    prisma.application.count({ where: { AND: [baseScope, alreadyReviewed(u.id, round)] } }),
     // Matches the department / position / search filters too, for correct pagination math.
     prisma.application.count({ where }),
     prisma.department.findMany({
@@ -178,7 +197,7 @@ export async function advisoryApplicationList(
         },
       },
       reviews: {
-        where: { stage: "ADVISORY", reviewerId: u.id },
+        where: { stage: roundStage(round), reviewerId: u.id },
         select: { recommendation: true, score: true, createdAt: true },
         take: 1,
       },
@@ -227,10 +246,12 @@ export async function advisoryApplicationList(
 export async function advisoryQueueIds(
   user: SessionUser,
   filters: AdvisoryListFilters = {},
+  round: AdvisoryRound = 1,
 ): Promise<string[]> {
   const u = requirePermission(user, "advisory:review");
+  const depts = advisorDepartments(u.grants);
   const rows = await prisma.application.findMany({
-    where: advisoryWhere(u.id, filters),
+    where: advisoryWhere(u.id, depts, round, filters),
     orderBy: advisoryOrderBy(filters.tab),
     take: 500,
     select: { id: true },
@@ -238,11 +259,20 @@ export async function advisoryQueueIds(
   return rows.map((r) => r.id);
 }
 
-/** One application for the advisor: its HOD decision and the advisor's own opinion. */
-export async function advisoryApplicationDetail(user: SessionUser, applicationId: string) {
-  requirePermission(user, "advisory:review");
+/** One application for the advisor: its HOD decision, (for round 2) the final decision, and her own opinion. */
+export async function advisoryApplicationDetail(
+  user: SessionUser,
+  applicationId: string,
+  round: AdvisoryRound = 1,
+) {
+  const u = requirePermission(user, "advisory:review");
+  const depts = advisorDepartments(u.grants);
+  const scope: Prisma.ApplicationWhereInput =
+    round === 2
+      ? { AND: [advisoryApplicationScope(depts), round2Eligible] }
+      : advisoryApplicationScope(depts);
   const app = await prisma.application.findFirst({
-    where: { AND: [{ id: applicationId }, advisoryApplicationScope()] },
+    where: { AND: [{ id: applicationId }, scope] },
     select: {
       id: true,
       referenceNo: true,
@@ -253,6 +283,9 @@ export async function advisoryApplicationDetail(user: SessionUser, applicationId
       hodRemarks: true,
       hodRating: true,
       hodDecidedAt: true,
+      finalDecision: true,
+      finalRemarks: true,
+      finalDecidedAt: true,
       vacancy: {
         select: {
           title: true,
@@ -263,13 +296,19 @@ export async function advisoryApplicationDetail(user: SessionUser, applicationId
         },
       },
       reviews: {
-        where: { stage: "ADVISORY", reviewerId: user.id },
-        select: { recommendation: true, comments: true, score: true, createdAt: true },
-        take: 1,
+        where: { stage: { in: ["ADVISORY", "ADVISORY_2"] }, reviewerId: user.id },
+        select: { stage: true, recommendation: true, comments: true, score: true, createdAt: true },
       },
     },
   });
   if (!app) throw new NotFoundError("Application");
+  const mine = (stage: ReviewStage) => app.reviews.find((r) => r.stage === stage);
+  const round1 = mine("ADVISORY");
+  const round2 = mine("ADVISORY_2");
+  const toOpinion = (r: typeof round1) =>
+    r
+      ? { recommendation: r.recommendation, comments: r.comments, rating: r.score, recordedAt: r.createdAt }
+      : null;
   return {
     id: app.id,
     referenceNo: app.referenceNo,
@@ -284,36 +323,43 @@ export async function advisoryApplicationDetail(user: SessionUser, applicationId
       rating: app.hodRating,
       decidedAt: app.hodDecidedAt,
     },
-    myOpinion: app.reviews[0]
-      ? {
-          recommendation: app.reviews[0].recommendation,
-          comments: app.reviews[0].comments,
-          rating: app.reviews[0].score,
-          recordedAt: app.reviews[0].createdAt,
-        }
-      : null,
+    final: {
+      decision: app.finalDecision,
+      remarks: app.finalRemarks,
+      decidedAt: app.finalDecidedAt,
+    },
+    round,
+    myOpinion: toOpinion(round === 2 ? round2 : round1),
+    myRound1Opinion: round === 2 ? toOpinion(round1) : null,
   };
 }
 
-/** Records or replaces the advisor's own opinion on an application in scope. Status is unchanged. */
+/** Records or replaces the advisor's own opinion (round 1 or round 2) on an application in scope. */
 export async function recordAdvisoryReview(
   user: SessionUser | null,
   applicationId: string,
   input: unknown,
   ip?: string,
+  round: AdvisoryRound = 1,
 ) {
   const u = requirePermission(user, "advisory:review");
   const p = advisorySchema.safeParse(input);
   if (!p.success)
     throw new ValidationError("Please correct the highlighted fields", z.flattenError(p.error).fieldErrors);
+  const depts = advisorDepartments(u.grants);
+  const scope: Prisma.ApplicationWhereInput =
+    round === 2
+      ? { AND: [advisoryApplicationScope(depts), round2Eligible] }
+      : advisoryApplicationScope(depts);
   const app = await prisma.application.findFirst({
-    where: { AND: [{ id: applicationId }, advisoryApplicationScope()] },
+    where: { AND: [{ id: applicationId }, scope] },
     select: { id: true },
   });
   if (!app) throw new NotFoundError("Application");
+  const stage = roundStage(round);
   await prisma.$transaction(async (tx) => {
     const existing = await tx.review.findFirst({
-      where: { applicationId: app.id, reviewerId: u.id, stage: "ADVISORY" },
+      where: { applicationId: app.id, reviewerId: u.id, stage },
       select: { id: true },
     });
     if (existing) {
@@ -330,7 +376,7 @@ export async function recordAdvisoryReview(
         data: {
           applicationId: app.id,
           reviewerId: u.id,
-          stage: "ADVISORY",
+          stage,
           recommendation: p.data.recommendation,
           comments: p.data.comments,
           score: p.data.rating ?? null,
@@ -344,7 +390,7 @@ export async function recordAdvisoryReview(
         entityType: "application",
         entityId: app.id,
         ip,
-        metadata: { recommendation: p.data.recommendation, replaced: !!existing },
+        metadata: { recommendation: p.data.recommendation, replaced: !!existing, round },
       },
       tx,
     );
@@ -354,9 +400,10 @@ export async function recordAdvisoryReview(
 /** Advisory opinions on an application, for the recruitment office (Dean / Principal, HR). Read only. */
 export async function advisoryOpinionsFor(applicationId: string) {
   const rows = await prisma.review.findMany({
-    where: { applicationId, stage: "ADVISORY" },
+    where: { applicationId, stage: { in: ["ADVISORY", "ADVISORY_2"] } },
     orderBy: { createdAt: "asc" },
     select: {
+      stage: true,
       recommendation: true,
       score: true,
       comments: true,
@@ -366,6 +413,7 @@ export async function advisoryOpinionsFor(applicationId: string) {
   });
   return rows.map((r) => ({
     advisor: r.reviewer.profile?.fullName ?? r.reviewer.email,
+    round: r.stage === "ADVISORY_2" ? (2 as const) : (1 as const),
     recommendation: r.recommendation,
     rating: r.score,
     comments: r.comments,
@@ -377,9 +425,10 @@ export async function advisoryOpinionsFor(applicationId: string) {
 export async function advisoryMyReviews(user: SessionUser) {
   const u = requirePermission(user, "advisory:review");
   const rows = await prisma.review.findMany({
-    where: { stage: "ADVISORY", reviewerId: u.id },
+    where: { stage: { in: ["ADVISORY", "ADVISORY_2"] }, reviewerId: u.id },
     orderBy: { createdAt: "desc" },
     select: {
+      stage: true,
       recommendation: true,
       score: true,
       comments: true,
@@ -414,6 +463,7 @@ export async function advisoryMyReviews(user: SessionUser) {
     status: r.application.status,
     hodDecision: r.application.hodDecision,
     hodRating: r.application.hodRating,
+    round: r.stage === "ADVISORY_2" ? (2 as const) : (1 as const),
     recommendation: r.recommendation,
     rating: r.score,
     comments: r.comments,

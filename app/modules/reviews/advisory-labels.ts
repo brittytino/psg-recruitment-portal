@@ -8,5 +8,5 @@ export type AdvisoryRecommendation = (typeof ADVISORY_RECOMMENDATIONS)[number];
 export const ADVISORY_LABELS: Record<AdvisoryRecommendation, string> = {
   SHORTLIST: "Recommend shortlisting",
   HOLD: "Hold for further consideration",
-  REJECT: "Recommend not shortlisting",
+  REJECT: "Not selected",
 };

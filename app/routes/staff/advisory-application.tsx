@@ -13,6 +13,7 @@ import {
   advisoryQueueIds,
   parseAdvisoryFilters,
   recordAdvisoryReview,
+  type AdvisoryRound,
 } from "~/modules/reviews/advisory.server";
 
 export const meta: Route.MetaFunction = () => [
@@ -24,9 +25,10 @@ export async function loader({ request, params, context }: Route.LoaderArgs) {
   const user = requireStaff(context, request, "advisory:review");
   const url = new URL(request.url);
   const filters = parseAdvisoryFilters(url.searchParams);
+  const round: AdvisoryRound = url.searchParams.get("round") === "2" ? 2 : 1;
   const [app, queue] = await Promise.all([
-    advisoryApplicationDetail(user, params.id),
-    advisoryQueueIds(user, filters),
+    advisoryApplicationDetail(user, params.id, round),
+    advisoryQueueIds(user, filters, round),
   ]);
   const position = queue.indexOf(params.id);
   return {
@@ -46,17 +48,18 @@ export async function action({ request, params, context }: Route.ActionArgs) {
   const form = await readForm(request, context);
   const url = new URL(request.url);
   const intent = String(form.get("intent") ?? "save");
+  const round: AdvisoryRound = url.searchParams.get("round") === "2" ? 2 : 1;
   return handleAction(async () => {
     // The next item in the queue is found before saving: once this application is reviewed it
     // drops out of the "awaiting" tab, which would otherwise shift the index.
     let nextId: string | null = null;
     if (intent === "save-next") {
       const filters = parseAdvisoryFilters(url.searchParams);
-      const queue = await advisoryQueueIds(user, filters);
+      const queue = await advisoryQueueIds(user, filters, round);
       const position = queue.indexOf(params.id);
       nextId = position >= 0 && position + 1 < queue.length ? (queue[position + 1] ?? null) : null;
     }
-    await recordAdvisoryReview(user, params.id, Object.fromEntries(form), clientIp(request));
+    await recordAdvisoryReview(user, params.id, Object.fromEntries(form), clientIp(request), round);
     if (intent === "save-next")
       return redirect(nextId ? `/staff/advisory/${nextId}${url.search}` : `/staff/advisory${url.search}`);
     return { message: "Your advisory opinion has been recorded." };
@@ -171,12 +174,51 @@ export default function AdvisoryApplication({ loaderData, actionData }: Route.Co
               <p className="text-sm text-muted">No HOD decision recorded.</p>
             )}
           </section>
+
+          {app.round === 2 && (
+            <section className="card space-y-3 p-5" aria-labelledby="final">
+              <h2 id="final" className="text-xl">
+                Dean / Principal's final decision
+              </h2>
+              {app.final.decision ? (
+                <dl className="grid gap-2 text-[15px] sm:grid-cols-[10rem_1fr]">
+                  <dt className="font-semibold">Decision</dt>
+                  <dd>{app.final.decision === "ACCEPT" ? "Accepted" : "Rejected"}</dd>
+                  {app.final.remarks && (
+                    <>
+                      <dt className="font-semibold">Remarks</dt>
+                      <dd className="whitespace-pre-line">{app.final.remarks}</dd>
+                    </>
+                  )}
+                  {app.final.decidedAt && (
+                    <>
+                      <dt className="font-semibold">Recorded</dt>
+                      <dd>{formatDateTime(app.final.decidedAt)}</dd>
+                    </>
+                  )}
+                </dl>
+              ) : (
+                <p className="text-sm text-muted">No final decision recorded.</p>
+              )}
+              {app.myRound1Opinion && (
+                <div className="rounded-xl border border-line bg-paper p-3 text-sm">
+                  <p className="font-semibold">Your round 1 opinion, for reference</p>
+                  <p className="mt-1">
+                    {ADVISORY_LABELS[app.myRound1Opinion.recommendation as keyof typeof ADVISORY_LABELS] ??
+                      app.myRound1Opinion.recommendation}
+                    {app.myRound1Opinion.rating != null && ` · ${app.myRound1Opinion.rating}/5`}
+                  </p>
+                  <p className="mt-1 whitespace-pre-line text-muted">{app.myRound1Opinion.comments}</p>
+                </div>
+              )}
+            </section>
+          )}
         </div>
 
         <section className="card space-y-5 p-5 lg:sticky lg:top-24" aria-labelledby="opinion">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 id="opinion" className="text-xl">
-              Your advisory opinion
+              Your advisory opinion {app.round === 2 ? "— round 2" : "— round 1"}
             </h2>
             {opinion && <Badge tone="success">Recorded {formatDateTime(opinion.recordedAt)}</Badge>}
           </div>

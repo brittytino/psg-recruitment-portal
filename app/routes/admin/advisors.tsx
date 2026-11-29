@@ -12,8 +12,14 @@ import {
 } from "~/components/forms";
 import { EmptyState, PageHeader } from "~/components/staff";
 import { handleAction, readForm, requireStaff } from "~/lib/http.server";
+import { prisma } from "~/modules/core/db.server";
 import { ValidationError } from "~/modules/core/errors";
-import { addAdvisor, listAdvisors, removeAdvisor } from "~/modules/users/advisors.server";
+import {
+  addAdvisor,
+  listAdvisors,
+  removeAdvisor,
+  setAdvisorDepartments,
+} from "~/modules/users/advisors.server";
 
 export const meta: Route.MetaFunction = () => [
   { title: "External advisors — PSG Tech Recruitment" },
@@ -22,7 +28,15 @@ export const meta: Route.MetaFunction = () => [
 
 export async function loader({ request, context }: Route.LoaderArgs) {
   const user = requireStaff(context, request, "advisor:manage");
-  return { advisors: await listAdvisors(user) };
+  const [advisors, departments] = await Promise.all([
+    listAdvisors(user),
+    prisma.department.findMany({
+      where: { active: true },
+      orderBy: { name: "asc" },
+      select: { id: true, name: true, code: true },
+    }),
+  ]);
+  return { advisors, departments };
 }
 
 export async function action({ request, context }: Route.ActionArgs) {
@@ -31,8 +45,17 @@ export async function action({ request, context }: Route.ActionArgs) {
   return handleAction(async () => {
     switch (form.get("intent")) {
       case "add":
-        await addAdvisor(user, { email: form.get("email"), fullName: form.get("fullName") });
+        await addAdvisor(user, {
+          email: form.get("email"),
+          fullName: form.get("fullName"),
+          departmentIds: form.getAll("departmentIds"),
+        });
         return { message: "Advisor added. They have been e-mailed how to sign in." };
+      case "set-departments":
+        await setAdvisorDepartments(user, String(form.get("userId") ?? ""), {
+          departmentIds: form.getAll("departmentIds"),
+        });
+        return { message: "Advisor's departments updated." };
       case "remove":
         await removeAdvisor(user, String(form.get("userId") ?? ""));
         return { message: "Advisory access removed. The person has been signed out." };
@@ -56,7 +79,7 @@ export default function Advisors({ loaderData, actionData }: Route.ComponentProp
       <PageHeader
         eyebrow="Set-up"
         title="External advisors"
-        description="External advisors review applicants after the HOD review and record an advisory opinion with a rating. They can see nothing else, and their opinion does not change the application status."
+        description="External advisors are assigned to one or more departments, like a HOD. Within those departments they review applicants after the HOD review (and again after the Dean / Principal's final decision) and record an advisory opinion with a rating. They can see nothing else, and their opinion never changes the application status."
       />
       {a?.message && <Alert tone="success">{a.message}</Alert>}
       {a?.formError && !summary.length && <Alert tone="danger">{a.formError}</Alert>}
@@ -89,8 +112,46 @@ export default function Advisors({ loaderData, actionData }: Route.ComponentProp
                         : "Not signed in yet"}
                       {v.grantedBy ? ` · added by ${v.grantedBy}` : ""}
                     </span>
+                    <span className="mt-1 flex flex-wrap gap-1">
+                      {v.departments.length === 0 ? (
+                        <Badge tone="warning">No department assigned</Badge>
+                      ) : (
+                        v.departments.map((d) => (
+                          <Badge key={d.id} tone="neutral">
+                            {d.code}
+                          </Badge>
+                        ))
+                      )}
+                    </span>
                   </span>
                   <Badge tone={v.active ? "success" : "neutral"}>{v.active ? "Active" : "Disabled"}</Badge>
+                  <details className="w-full sm:w-auto">
+                    <summary className="btn-secondary btn-sm inline-block cursor-pointer select-none">
+                      Edit departments
+                    </summary>
+                    <Form method="post" className="mt-3 space-y-3 rounded-xl border border-line bg-paper p-3">
+                      <CsrfInput />
+                      <input type="hidden" name="intent" value="set-departments" />
+                      <input type="hidden" name="userId" value={v.id} />
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        {loaderData.departments.map((d) => (
+                          <label key={d.id} className="flex items-center gap-2.5 text-sm">
+                            <input
+                              type="checkbox"
+                              name="departmentIds"
+                              value={d.id}
+                              defaultChecked={v.departments.some((x) => x.id === d.id)}
+                              className="h-4 w-4"
+                            />
+                            {d.name} ({d.code})
+                          </label>
+                        ))}
+                      </div>
+                      <button type="submit" className="btn-primary btn-sm" disabled={busy}>
+                        Save departments
+                      </button>
+                    </Form>
+                  </details>
                   <Form method="post">
                     <CsrfInput />
                     <input type="hidden" name="intent" value="remove" />
@@ -134,6 +195,26 @@ export default function Advisors({ loaderData, actionData }: Route.ComponentProp
             autoComplete="email"
             hint="They sign in with a code sent to this address."
           />
+          <fieldset id="f-departmentIds">
+            <legend className="text-sm font-semibold">
+              Department(s) she reviews <span className="text-danger">*</span>
+            </legend>
+            {loaderData.departments.length === 0 ? (
+              <p className="mt-2 text-sm text-warning">
+                Create the department first under <a href="/admin/departments">Departments &amp; HODs</a>.
+              </p>
+            ) : (
+              <div className="mt-2 grid gap-2">
+                {loaderData.departments.map((d) => (
+                  <label key={d.id} className="flex items-center gap-2.5 text-[15px]">
+                    <input type="checkbox" name="departmentIds" value={d.id} className="h-4 w-4" />
+                    {d.name} ({d.code})
+                  </label>
+                ))}
+              </div>
+            )}
+            {fe.departmentIds && <p className="mt-1 text-sm text-danger">{fe.departmentIds[0]}</p>}
+          </fieldset>
           <button type="submit" className="btn-primary w-full" disabled={busy}>
             {busy ? "Adding…" : "Add advisor"}
           </button>

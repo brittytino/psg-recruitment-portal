@@ -264,6 +264,11 @@ export function hodDepartments(grants: readonly RoleGrant[]): string[] {
   return grants.filter((g) => g.role === "HOD" && g.departmentId).map((g) => g.departmentId!);
 }
 
+/** Department(s) an external advisor is assigned to review — same shape as a HOD's own. */
+export function advisorDepartments(grants: readonly RoleGrant[]): string[] {
+  return grants.filter((g) => g.role === "ADVISOR" && g.departmentId).map((g) => g.departmentId!);
+}
+
 /** Highest-privilege role label, for headers and badges. */
 export function primaryRoleLabel(grants: readonly RoleGrant[]): string {
   if (isSuperAdmin(grants)) return "Super Admin";

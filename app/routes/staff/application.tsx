@@ -11,6 +11,7 @@ import { advisoryOpinionsFor } from "~/modules/reviews/advisory.server";
 import { ADVISORY_LABELS } from "~/modules/reviews/advisory-labels";
 import { interviewEligible, inviteForInterview } from "~/modules/applications/interview.server";
 import { getInterviewKit } from "~/modules/settings/interview-kit.server";
+import { prisma } from "~/modules/core/db.server";
 import { CalendarCheck, Download, Eye, Gavel } from "lucide-react";
 import { StarRatingInput, StarRatingView } from "~/components/star-rating";
 import {
@@ -76,6 +77,21 @@ export async function loader({ request, params, context }: Route.LoaderArgs) {
   // Flow: HOD review, then the external advisor, then Dean / Principal. Read only, for the office;
   // also used below to decide whether the interview call can be sent despite a HOD rejection.
   const advisory = isOffice ? await advisoryOpinionsFor(app.id) : [];
+  // The real delivery outcome of the interview-call e-mail (sending it only shows it was queued):
+  // HR - N4 Section needs to see whether it actually went out, not just that the button was
+  // clicked. Each send/reschedule queues its own notification row, so the latest one is the
+  // current e-mail's status.
+  const interviewMail =
+    isOffice && app.interviewInvitedAt
+      ? await prisma.notification.findFirst({
+          where: {
+            userId: app.candidateId,
+            type: { in: ["application.interview_call", "application.interview_rescheduled"] },
+          },
+          orderBy: { createdAt: "desc" },
+          select: { status: true, error: true, sentAt: true, createdAt: true, attempts: true },
+        })
+      : null;
   return {
     app: {
       id: app.id,
@@ -137,6 +153,15 @@ export async function loader({ request, params, context }: Route.LoaderArgs) {
             venue: app.interviewVenue,
             notes: app.interviewNotes,
             sentAt: app.interviewInvitedAt,
+            mail: interviewMail
+              ? {
+                  status: interviewMail.status,
+                  error: interviewMail.error,
+                  sentAt: interviewMail.sentAt,
+                  checkedAt: interviewMail.createdAt,
+                  attempts: interviewMail.attempts,
+                }
+              : null,
           }
         : null,
       positionChanges: app.positionChanges,
@@ -440,7 +465,7 @@ export default function StaffApplication({ loaderData, actionData }: Route.Compo
           {advisory.length > 0 && (
             <section className="card space-y-3" aria-labelledby="advisory-out">
               <h2 id="advisory-out" className="text-lg">
-                Advisory opinion
+                Advisory opinion{advisory.length > 1 ? "s" : ""}
               </h2>
               <ul className="space-y-3">
                 {advisory.map((o, i) => (
@@ -448,6 +473,8 @@ export default function StaffApplication({ loaderData, actionData }: Route.Compo
                     <p className="font-semibold">
                       {o.advisor}
                       {o.rating != null ? ` · ${o.rating} / 5` : ""}
+                      {" · "}
+                      {o.round === 2 ? "Round 2 (after final decision)" : "Round 1 (after HOD review)"}
                     </p>
                     <p className="text-muted">
                       {ADVISORY_LABELS[o.recommendation as keyof typeof ADVISORY_LABELS] ?? o.recommendation}{" "}
@@ -903,9 +930,46 @@ export default function StaffApplication({ loaderData, actionData }: Route.Compo
                 </h2>
               </div>
               {app.interview && (
-                <div className="rounded-lg border border-success/25 bg-success-50 p-3 text-sm">
-                  <p className="font-semibold text-success">Sent {formatDateTime(app.interview.sentAt)}</p>
-                  <p className="mt-1">
+                <div
+                  className={`rounded-lg border p-3 text-sm ${
+                    app.interview.mail?.status === "SENT"
+                      ? "border-success/25 bg-success-50"
+                      : app.interview.mail?.status === "FAILED"
+                        ? "border-danger/25 bg-danger-50"
+                        : "border-warning/25 bg-warning-50"
+                  }`}
+                >
+                  <p className="flex flex-wrap items-center gap-2 font-semibold">
+                    {app.interview.mail?.status === "SENT" ? (
+                      <span className="text-success">✓ E-mail delivered</span>
+                    ) : app.interview.mail?.status === "FAILED" ? (
+                      <span className="text-danger">✗ E-mail failed to send</span>
+                    ) : app.interview.mail?.status === "IN_APP" ? (
+                      <span className="text-warning">⚠ Not e-mailed (candidate must sign in to see it)</span>
+                    ) : app.interview.mail?.status === "PENDING" ? (
+                      <span className="text-warning">⏳ Queued — not sent yet</span>
+                    ) : (
+                      <span className="text-muted">Delivery status unavailable</span>
+                    )}
+                  </p>
+                  <p className="mt-1 text-xs text-muted">
+                    Requested {formatDateTime(app.interview.sentAt)}
+                    {app.interview.mail?.status === "SENT" &&
+                      app.interview.mail.sentAt &&
+                      ` · delivered ${formatDateTime(app.interview.mail.sentAt)}`}
+                  </p>
+                  {app.interview.mail?.status === "FAILED" && (
+                    <p className="mt-1 text-danger">
+                      {app.interview.mail.error ?? "The mail server did not accept this message."} Use the
+                      form below to send it again.
+                    </p>
+                  )}
+                  {app.interview.mail?.status === "IN_APP" && (
+                    <p className="mt-1 text-muted">
+                      {app.interview.mail.error ?? "Shown in the candidate's account; no e-mail was sent."}
+                    </p>
+                  )}
+                  <p className="mt-2">
                     <strong>When:</strong> {formatDateTime(app.interview.at)}
                   </p>
                   <p>

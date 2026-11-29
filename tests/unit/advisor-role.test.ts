@@ -10,7 +10,7 @@ import {
 import { advisoryApplicationScope, staffApplicationScope } from "~/modules/auth/policy.server";
 import type { SessionUser } from "~/modules/auth/session.server";
 
-const advisor: RoleGrant[] = [{ role: "ADVISOR", departmentId: null }];
+const advisor: RoleGrant[] = [{ role: "ADVISOR", departmentId: "d1" }];
 const actor = (grants: RoleGrant[]) => ({ id: "u1", grants }) as unknown as SessionUser;
 
 describe("External advisor role", () => {
@@ -40,14 +40,22 @@ describe("External advisor role", () => {
     expect(STAFF_ROLES).toContain("ADVISOR");
   });
 
-  it("is scoped to applications whose HOD review is complete, across departments", () => {
+  it("is scoped to applications whose HOD review is complete, within her own department(s)", () => {
     const scope = JSON.stringify(staffApplicationScope(actor(advisor)));
     expect(scope).toContain("HOD_ACCEPTED");
+    expect(scope).toContain("d1");
     expect(scope).not.toContain("ASSIGNED_TO_HOD");
     expect(scope).not.toContain("UNDER_HR_REVIEW");
-    expect(advisoryApplicationScope()).toEqual({
-      status: { in: expect.arrayContaining(["HOD_REJECTED", "APPROVED"]) },
+    expect(advisoryApplicationScope(["d1"])).toEqual({
+      AND: [
+        { status: { in: expect.arrayContaining(["HOD_REJECTED", "APPROVED"]) } },
+        { vacancy: { departmentId: { in: ["d1"] } } },
+      ],
     });
+  });
+
+  it("sees nothing until she is assigned to at least one department", () => {
+    expect(advisoryApplicationScope([])).toEqual({ id: "" });
   });
 
   it("only the Super Admin can grant it", () => {
