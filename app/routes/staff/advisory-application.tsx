@@ -259,6 +259,7 @@ export default function AdvisoryApplication({ loaderData, actionData }: Route.Co
                 label="Rating out of 5"
                 defaultValue={opinion?.rating ?? null}
                 error={fe?.rating?.[0]}
+                required
               />
             </div>
             <div>

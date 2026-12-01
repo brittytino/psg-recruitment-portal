@@ -22,11 +22,12 @@ export type AdvisoryRound = 1 | 2;
 const roundStage = (round: AdvisoryRound): ReviewStage => (round === 2 ? "ADVISORY_2" : "ADVISORY");
 
 const advisorySchema = z.object({
-  /** Optional 1–5 star rating, as for the HOD ("" = not rated). */
-  rating: z.preprocess(
-    (v) => (v === "" || v == null ? undefined : v),
-    z.coerce.number().int().min(1, "Choose 1 to 5 stars").max(5, "Choose 1 to 5 stars").optional(),
-  ),
+  /** Required 1–5 star rating: an advisory opinion is never recorded without one. */
+  rating: z.coerce
+    .number({ error: "Give a star rating" })
+    .int()
+    .min(1, "Choose 1 to 5 stars")
+    .max(5, "Choose 1 to 5 stars"),
   recommendation: z.enum(ADVISORY_RECOMMENDATIONS, { error: "Choose a recommendation" }),
   comments: z
     .string()

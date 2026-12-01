@@ -13,11 +13,13 @@ export function StarRatingInput({
   defaultValue,
   label = "Rating",
   error,
+  required = false,
 }: {
   name?: string;
   defaultValue?: number | null;
   label?: string;
   error?: string;
+  required?: boolean;
 }) {
   const id = useId();
   const [value, setValue] = useState<number>(defaultValue ?? 0);
@@ -26,7 +28,12 @@ export function StarRatingInput({
   return (
     <fieldset aria-describedby={error ? `${id}-err` : undefined}>
       <legend className="text-sm font-semibold">
-        {label} <span className="font-normal text-muted">(optional)</span>
+        {label}{" "}
+        {required ? (
+          <span className="text-danger">*</span>
+        ) : (
+          <span className="font-normal text-muted">(optional)</span>
+        )}
       </legend>
       <div className="mt-1.5 flex items-center gap-3">
         <div className="flex" onMouseLeave={() => setHover(0)}>
@@ -42,6 +49,7 @@ export function StarRatingInput({
                 value={n}
                 checked={value === n}
                 onChange={() => setValue(n)}
+                required={required}
                 className="sr-only"
                 aria-label={`${n} of 5 stars, ${WORDS[n]}`}
               />
@@ -59,7 +67,7 @@ export function StarRatingInput({
         <span className="min-w-[5.5rem] text-sm text-muted" aria-live="polite">
           {shown ? `${shown}/5 · ${WORDS[shown]}` : "Not rated"}
         </span>
-        {value > 0 && (
+        {!required && value > 0 && (
           <button
             type="button"
             className="text-xs text-muted underline underline-offset-2 hover:text-ink"
@@ -69,7 +77,7 @@ export function StarRatingInput({
           </button>
         )}
       </div>
-      {value === 0 && <input type="hidden" name={name} value="" />}
+      {!required && value === 0 && <input type="hidden" name={name} value="" />}
       {error && (
         <p id={`${id}-err`} className="mt-1 text-sm text-danger">
           {error}

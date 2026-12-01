@@ -242,9 +242,16 @@ const ratingField = z.preprocess(
   z.coerce.number().int().min(1, "Choose 1 to 5 stars").max(5, "Choose 1 to 5 stars").optional(),
 );
 
+/** Required 1–5 star rating: the HOD and the advisor must always give one, even on an old decision. */
+const requiredRatingField = z.coerce
+  .number({ error: "Give a star rating" })
+  .int()
+  .min(1, "Choose 1 to 5 stars")
+  .max(5, "Choose 1 to 5 stars");
+
 const decisionSchema = z
   .object({
-    rating: ratingField,
+    rating: requiredRatingField,
     decision: z.enum(["ACCEPT", "RECOMMEND_CHANGE", "REJECT"], { error: "Choose a decision" }),
     toPosition: z
       .enum(["ASSISTANT_PROFESSOR", "ASSOCIATE_PROFESSOR", "PROFESSOR"])

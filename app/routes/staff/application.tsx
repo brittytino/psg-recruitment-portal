@@ -685,6 +685,7 @@ export default function StaffApplication({ loaderData, actionData }: Route.Compo
                   label="Screening rating"
                   defaultValue={app.hodRating}
                   error={fe?.rating?.[0]}
+                  required
                 />
                 <div>
                   <label htmlFor="remarks" className="block text-sm font-semibold">
