@@ -53,6 +53,7 @@ export default [
   route("staff/summary", "routes/staff/summary.tsx"),
   route("staff/summary/:id", "routes/staff/summary-sheet.tsx"),
   route("staff/summary/:id/export.csv", "routes/staff/summary-sheet-export.ts"),
+  route("staff/departments/:id/applications.zip", "routes/staff/dept-zip.ts"),
   route("staff/audit", "routes/staff/audit.tsx"),
   route("staff/help-desk", "routes/staff/help-desk.tsx"),
   route("staff/help-desk/settings", "routes/staff/help-desk-settings.tsx"),

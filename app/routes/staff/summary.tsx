@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Download,
   FileSpreadsheet,
+  FolderDown,
   Gavel,
   Hourglass,
   Printer,
@@ -591,6 +592,17 @@ function OfficeReport({ L, busy }: { L: OfficeData; busy: boolean }) {
                           >
                             View summary sheet →
                           </Link>
+                        )}
+                        {L.canExport && (
+                          <a
+                            href={`/staff/departments/${d.id}/applications.zip${L.q.year ? `?year=${encodeURIComponent(L.q.year)}` : ""}`}
+                            className="mt-0.5 inline-flex items-center gap-1 text-xs font-semibold text-muted no-underline hover:text-ink"
+                            download
+                            title={`Download all application PDFs for ${d.name} as a ZIP file`}
+                          >
+                            <FolderDown className="h-3 w-3" aria-hidden="true" />
+                            Download ZIP
+                          </a>
                         )}
                       </td>
                       <td className="text-right tabular-nums">{cell(d.total, {})}</td>
