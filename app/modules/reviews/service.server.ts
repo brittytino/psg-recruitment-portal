@@ -392,6 +392,45 @@ export async function recordHodDecision(
   });
 }
 
+const hodRatingSchema = z.object({ rating: requiredRatingField });
+
+/**
+ * Lets the HOD add or correct just the star rating on an application they already decided on, even
+ * once it has moved on (interview scheduled, shortlisted, etc. — statuses outside HOD_STAGE) or its
+ * department's summary sheet was approved: a rating never changes the recorded decision, the status
+ * or the summary sheet's rows, so none of those locks apply to it.
+ */
+export async function recordHodRating(
+  user: SessionUser | null,
+  applicationId: string,
+  input: unknown,
+  ip?: string,
+) {
+  const u = requirePermission(user, "review:record");
+  const p = hodRatingSchema.safeParse(input);
+  if (!p.success) throw new ValidationError("Please correct the highlighted fields", fieldErrors(p.error));
+  const app = await prisma.application.findFirst({
+    where: { AND: [{ id: applicationId }, hodScope(u)] },
+    select: { id: true, hodDecision: true },
+  });
+  if (!app) throw new NotFoundError("Application");
+  if (!app.hodDecision) throw new ConflictError("Record your decision first");
+  await prisma.$transaction(async (tx) => {
+    await tx.application.update({ where: { id: app.id }, data: { hodRating: p.data.rating } });
+    await audit(
+      {
+        actorId: u.id,
+        action: "review.hod_rating_updated",
+        entityType: "application",
+        entityId: app.id,
+        ip,
+        metadata: { rating: p.data.rating },
+      },
+      tx,
+    );
+  });
+}
+
 // ------------------------------------------------------------------------------------------------
 // Dean / Principal review
 // ------------------------------------------------------------------------------------------------

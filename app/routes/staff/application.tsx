@@ -40,6 +40,7 @@ import {
   finalReviewOpen,
   recordFinalDecision,
   recordHodDecision,
+  recordHodRating,
   reviewerName,
   unassign,
 } from "~/modules/reviews/service.server";
@@ -210,6 +211,9 @@ export async function action({ request, params, context }: Route.ActionArgs) {
       case "decision":
         await recordHodDecision(user, params.id, Object.fromEntries(form), ip);
         return { message: "Your decision has been recorded." };
+      case "hod-rating":
+        await recordHodRating(user, params.id, Object.fromEntries(form), ip);
+        return { message: "Your rating has been saved." };
       case "final":
         await recordFinalDecision(user, params.id, Object.fromEntries(form), ip);
         return { message: "Your review has been recorded." };
@@ -601,6 +605,34 @@ export default function StaffApplication({ loaderData, actionData }: Route.Compo
                   </ConfirmDialog>
                 </Form>
               )}
+            </section>
+          )}
+          {isAssignedHod && !HOD_STAGE.includes(app.status) && app.hodDecision && (
+            // The application has moved on (shortlisted, interview scheduled, etc.), so the full
+            // decision form above no longer applies — but a star rating is still mandatory and is
+            // never locked by the decision, the status or an approved summary sheet.
+            <section className="card space-y-3 border-brand-600/30" aria-labelledby="hod-rating-only">
+              <h2 id="hod-rating-only" className="text-xl">
+                Your rating
+              </h2>
+              <p className="text-sm text-muted">
+                This application has moved on, so your decision can no longer be changed here — but you can
+                still add or correct your star rating.
+              </p>
+              <Form method="post" className="space-y-3">
+                <CsrfInput />
+                <input type="hidden" name="intent" value="hod-rating" />
+                <StarRatingInput
+                  name="rating"
+                  label="Screening rating"
+                  defaultValue={app.hodRating}
+                  error={fe?.rating?.[0]}
+                  required
+                />
+                <button type="submit" className="btn-primary" disabled={busy}>
+                  {app.hodRating ? "Update rating" : "Save rating"}
+                </button>
+              </Form>
             </section>
           )}
           {isAssignedHod && HOD_STAGE.includes(app.status) && (
