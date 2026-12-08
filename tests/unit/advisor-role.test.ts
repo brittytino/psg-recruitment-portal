@@ -55,7 +55,7 @@ describe("External advisor role", () => {
   });
 
   it("sees nothing until she is assigned to at least one department", () => {
-    expect(advisoryApplicationScope([])).toEqual({ id: "" });
+    expect(advisoryApplicationScope([])).toEqual({ id: "00000000-0000-0000-0000-000000000000" });
   });
 
   it("only the Super Admin can grant it", () => {

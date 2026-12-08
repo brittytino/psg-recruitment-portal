@@ -68,7 +68,10 @@ export const ADVISORY_STATUSES = [
  * which have no department. An advisor with no department assigned yet sees nothing.
  */
 export function advisoryApplicationScope(departmentIds: string[]): Prisma.ApplicationWhereInput {
-  if (!departmentIds.length) return { id: "" };
+  // No departments assigned → advisor sees nothing. The nil UUID is a valid UUID that is never
+  // used as an application id; using an empty string here would cause PostgreSQL to throw
+  // "invalid input syntax for type uuid: ''" on any query that hits this filter.
+  if (!departmentIds.length) return { id: "00000000-0000-0000-0000-000000000000" };
   return {
     AND: [{ status: { in: [...ADVISORY_STATUSES] } }, { vacancy: { departmentId: { in: departmentIds } } }],
   };
