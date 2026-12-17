@@ -46,7 +46,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
         STATUS_LABELS[r.status as AppStatus] ?? r.status,
         r.hodDecision ? (HOD_LABELS[r.hodDecision] ?? r.hodDecision) : "",
         r.hodRating ?? "",
-        r.round === 2 ? "Round 2 — after final decision" : "Round 1 — after HOD review",
+        r.round === 2 ? "Round 2 — after final decision" : "Round 1 — parallel with HOD",
         ADVISORY_LABELS[r.recommendation as keyof typeof ADVISORY_LABELS] ?? r.recommendation,
         r.rating ?? "",
         r.comments,

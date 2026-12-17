@@ -478,7 +478,7 @@ export default function StaffApplication({ loaderData, actionData }: Route.Compo
                       {o.advisor}
                       {o.rating != null ? ` · ${o.rating} / 5` : ""}
                       {" · "}
-                      {o.round === 2 ? "Round 2 (after final decision)" : "Round 1 (after HOD review)"}
+                      {o.round === 2 ? "Round 2 (after final decision)" : "Round 1 (parallel with HOD)"}
                     </p>
                     <p className="text-muted">
                       {ADVISORY_LABELS[o.recommendation as keyof typeof ADVISORY_LABELS] ?? o.recommendation}{" "}

@@ -52,8 +52,13 @@ export function staffApplicationScope(user: SessionUser): Prisma.ApplicationWher
   return hod.length && advisor.length ? { OR: [...hod, ...advisor] } : (hod[0] ?? advisor[0])!;
 }
 
-/** Statuses at which the HOD review is complete; the external advisor reviews applications from here on. */
+/**
+ * Statuses at which an advisor can see an application. Advisors review in parallel with the HOD,
+ * so they see applications as soon as they are assigned to the department / HOD.
+ */
 export const ADVISORY_STATUSES = [
+  "ASSIGNED_TO_HOD",
+  "UNDER_DEPARTMENT_REVIEW",
   "HOD_ACCEPTED",
   "HOD_RECOMMENDED_CHANGE",
   "HOD_REJECTED",
@@ -63,9 +68,9 @@ export const ADVISORY_STATUSES = [
 ] as const;
 
 /**
- * External advisor scope: applicants whose HOD review is complete, within the department(s) she is
- * assigned to — the same department boundary a HOD has, and (like a HOD) never research applications,
- * which have no department. An advisor with no department assigned yet sees nothing.
+ * External advisor scope: applicants assigned to the advisor's department(s), reviewed in parallel
+ * with the HOD. Excludes drafts and research applications (which have no department).
+ * An advisor with no department assigned yet sees nothing.
  */
 export function advisoryApplicationScope(departmentIds: string[]): Prisma.ApplicationWhereInput {
   // No departments assigned → advisor sees nothing. The nil UUID is a valid UUID that is never

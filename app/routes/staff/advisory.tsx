@@ -120,7 +120,7 @@ export default function AdvisoryIndex({ loaderData }: Route.ComponentProps) {
         description={
           q.round === 2
             ? "A second look, for applications where the Dean / Principal has made a final decision. Your opinion still does not change the application status."
-            : "Every applicant whose HOD review is complete, in your assigned department(s). Read the application and documents, then record your advisory opinion with a rating. Your opinion does not change the application status; the Dean / Principal makes the final decision."
+            : "Applications in your assigned department(s), shown as soon as they reach HOD-review stage — you review in parallel with the HOD. Read the application and documents, then record your advisory opinion with a rating. Your opinion does not change the application status; the Dean / Principal makes the final decision."
         }
         actions={
           counts.reviewed > 0 && (
@@ -137,7 +137,7 @@ export default function AdvisoryIndex({ loaderData }: Route.ComponentProps) {
           aria-current={q.round === 1 ? "page" : undefined}
           className={q.round === 1 ? "btn-primary px-4 py-2 text-sm" : "btn-secondary px-4 py-2 text-sm"}
         >
-          Round 1 — after HOD review
+          Round 1 — parallel with HOD
         </Link>
         <Link
           to={withFilter({ round: 2 })}
@@ -267,7 +267,7 @@ export default function AdvisoryIndex({ loaderData }: Route.ComponentProps) {
               </Link>
             </p>
           ) : (
-            <p>Applications appear here once a HOD has decided on them.</p>
+            <p>Applications in your assigned department(s) will appear here once they reach the HOD-review stage.</p>
           )}
         </EmptyState>
       ) : (
