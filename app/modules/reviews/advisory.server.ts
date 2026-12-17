@@ -146,7 +146,7 @@ export async function advisoryApplicationList(
       : advisoryApplicationScope(depts);
   const where = advisoryWhere(u.id, depts, round, filters);
 
-  const [total, awaiting, reviewed, filteredTotal, departmentRecords] = await Promise.all([
+  const [total, awaiting, reviewed, filteredTotal, departmentRecords, assignedDepts] = await Promise.all([
     prisma.application.count({ where: baseScope }),
     prisma.application.count({ where: { AND: [baseScope, notYetReviewed(u.id, round)] } }),
     prisma.application.count({ where: { AND: [baseScope, alreadyReviewed(u.id, round)] } }),
@@ -154,6 +154,12 @@ export async function advisoryApplicationList(
     prisma.application.count({ where }),
     prisma.department.findMany({
       where: { applications: { some: baseScope } },
+      select: { id: true, name: true, code: true },
+      orderBy: { name: "asc" },
+    }),
+    // All departments the advisor is assigned to — shown even when no applications exist yet.
+    prisma.department.findMany({
+      where: { id: { in: depts } },
       select: { id: true, name: true, code: true },
       orderBy: { name: "asc" },
     }),
@@ -234,6 +240,7 @@ export async function advisoryApplicationList(
       };
     }),
     departments: departmentRecords,
+    assignedDepts,
     counts: { total, awaiting, reviewed },
     pagination: { page: safePage, size, total: filteredTotal, pages },
   };

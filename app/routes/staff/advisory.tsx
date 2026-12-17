@@ -1,5 +1,5 @@
 import { Form, Link, useNavigation, useSearchParams } from "react-router";
-import { CheckCircle2, Clock, Download, FileText, Loader2, Scale } from "lucide-react";
+import { Building2, CheckCircle2, Clock, Download, FileText, Info, Loader2, Scale } from "lucide-react";
 import type { Route } from "./+types/advisory";
 import { Badge, formatDate, statusTone } from "~/components/forms";
 import { EmptyState, FilterSelect, ListPagination, PageHeader, StatTile, Tabs } from "~/components/staff";
@@ -44,7 +44,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   const filters = parseAdvisoryFilters(url.searchParams);
   const round: AdvisoryRound = url.searchParams.get("round") === "2" ? 2 : 1;
 
-  const { apps, departments, counts, pagination } = await advisoryApplicationList(
+  const { apps, departments, assignedDepts, counts, pagination } = await advisoryApplicationList(
     user,
     {
       tab: filters.tab,
@@ -60,6 +60,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   return {
     apps,
     departments,
+    assignedDepts,
     counts,
     pagination,
     q: {
@@ -80,7 +81,7 @@ function daysWaiting(submittedAt: string | Date | null): number | null {
 }
 
 export default function AdvisoryIndex({ loaderData }: Route.ComponentProps) {
-  const { apps, departments, counts, pagination, q } = loaderData;
+  const { apps, departments, assignedDepts, counts, pagination, q } = loaderData;
   const [params] = useSearchParams();
   // Visibility of system status (Nielsen #1): a visible spinner while a filter/tab/page change is
   // in flight, instead of the page silently freezing between click and response.
@@ -130,6 +131,33 @@ export default function AdvisoryIndex({ loaderData }: Route.ComponentProps) {
           )
         }
       />
+
+      {/* Assigned departments banner — always visible so the advisor knows her scope */}
+      {assignedDepts.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl bg-brand-50 px-4 py-3 text-sm ring-1 ring-brand-200">
+          <Building2 className="h-4 w-4 shrink-0 text-brand-600" aria-hidden="true" />
+          <span className="font-semibold text-brand-800">
+            Your assigned department{assignedDepts.length > 1 ? "s" : ""}:
+          </span>
+          {assignedDepts.map((d) => (
+            <span
+              key={d.id}
+              className="rounded-full bg-brand-100 px-3 py-0.5 text-xs font-medium text-brand-800 ring-1 ring-brand-200"
+            >
+              {d.name}
+            </span>
+          ))}
+        </div>
+      ) : (
+        <div className="flex items-start gap-3 rounded-xl bg-warning-50 px-4 py-3 text-sm ring-1 ring-warning/30">
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-warning-700" aria-hidden="true" />
+          <p className="text-warning-800">
+            <span className="font-semibold">No departments assigned yet.</span> Contact the HR – N4 Section or
+            Super Admin to assign you to one or more departments. You will not see any applications until at
+            least one department is assigned to your account.
+          </p>
+        </div>
+      )}
 
       <div className="flex gap-2" role="tablist" aria-label="Review round">
         <Link
@@ -255,7 +283,9 @@ export default function AdvisoryIndex({ loaderData }: Route.ComponentProps) {
             chips.length > 0
               ? "No applications match your filter criteria"
               : q.tab === "awaiting"
-                ? "Nothing is waiting for your opinion"
+                ? counts.total > 0
+                  ? "You have reviewed all applications in scope"
+                  : "No applications to review yet"
                 : "No applications here yet"
           }
         >
@@ -266,8 +296,27 @@ export default function AdvisoryIndex({ loaderData }: Route.ComponentProps) {
                 Clear all filters
               </Link>
             </p>
+          ) : q.tab === "awaiting" && counts.total > 0 ? (
+            <p>
+              You have recorded an opinion on all {counts.total} application
+              {counts.total === 1 ? "" : "s"} in scope.{" "}
+              <Link to={withFilter({ tab: "reviewed" })} className="font-medium text-brand-700 underline">
+                View your reviewed applications
+              </Link>
+            </p>
           ) : (
-            <p>Applications in your assigned department(s) will appear here once they reach the HOD-review stage.</p>
+            <div className="space-y-1 text-sm text-muted">
+              <p>
+                Applications from your assigned department{assignedDepts.length > 1 ? "s" : ""}{" "}
+                {assignedDepts.length > 0 ? `(${assignedDepts.map((d) => d.name).join(", ")})` : ""} will
+                appear here as soon as candidates are assigned to HOD-review stage.
+              </p>
+              {assignedDepts.length === 0 && (
+                <p className="font-medium text-warning-700">
+                  No departments are assigned to your account — contact HR to set this up.
+                </p>
+              )}
+            </div>
           )}
         </EmptyState>
       ) : (

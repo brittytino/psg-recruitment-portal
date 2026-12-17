@@ -207,7 +207,7 @@ export const ROLE_DESCRIPTIONS: Record<RoleName, string> = {
     "Runs recruitment and support: applications, HOD assignment, job profiles, departments, the help desk, and adding HR, HOD and Viewer accounts.",
   VIEWER: "Can open and read submitted applications and their documents. Cannot change anything.",
   ADVISOR:
-    "External advisor. Reads every applicant whose HOD review is complete, with documents, and records an advisory opinion. No other access.",
+    "External advisor. Reviews applications in assigned department(s) in parallel with the HOD — reads each applicant's documents and records an advisory opinion and star rating. No other access.",
 };
 
 export interface RoleGrant {
