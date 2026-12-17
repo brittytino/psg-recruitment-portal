@@ -40,22 +40,15 @@ describe("External advisor role", () => {
     expect(STAFF_ROLES).toContain("ADVISOR");
   });
 
-  it("is scoped to applications in-scope for parallel review, within her own department(s)", () => {
+  it("is scoped to all departments — parallel review, no department restriction", () => {
     const scope = JSON.stringify(staffApplicationScope(actor(advisor)));
     expect(scope).toContain("HOD_ACCEPTED");
     expect(scope).toContain("ASSIGNED_TO_HOD");
-    expect(scope).toContain("d1");
     expect(scope).not.toContain("UNDER_HR_REVIEW");
-    expect(advisoryApplicationScope(["d1"])).toEqual({
-      AND: [
-        { status: { in: expect.arrayContaining(["ASSIGNED_TO_HOD", "HOD_REJECTED", "APPROVED"]) } },
-        { vacancy: { departmentId: { in: ["d1"] } } },
-      ],
+    // No department filter — advisor sees all departments
+    expect(advisoryApplicationScope()).toEqual({
+      status: { in: expect.arrayContaining(["ASSIGNED_TO_HOD", "HOD_REJECTED", "APPROVED"]) },
     });
-  });
-
-  it("sees nothing until she is assigned to at least one department", () => {
-    expect(advisoryApplicationScope([])).toEqual({ id: "00000000-0000-0000-0000-000000000000" });
   });
 
   it("only the Super Admin can grant it", () => {

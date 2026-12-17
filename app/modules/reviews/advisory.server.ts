@@ -1,7 +1,6 @@
 import type { Position, Prisma, ReviewStage } from "@prisma/client";
 import { z } from "zod";
 import { audit } from "~/modules/audit/audit.server";
-import { advisorDepartments } from "~/modules/auth/permissions";
 import { advisoryApplicationScope, requirePermission } from "~/modules/auth/policy.server";
 import type { SessionUser } from "~/modules/auth/session.server";
 import { prisma } from "~/modules/core/db.server";
@@ -79,11 +78,10 @@ const round2Eligible: Prisma.ApplicationWhereInput = { finalDecision: { not: nul
 /** The filtered `where` clause shared by the list, the queue (prev/next) and the counts. */
 function advisoryWhere(
   reviewerId: string,
-  departmentIds: string[],
   round: AdvisoryRound,
   filters: AdvisoryListFilters,
 ): Prisma.ApplicationWhereInput {
-  const andClauses: Prisma.ApplicationWhereInput[] = [advisoryApplicationScope(departmentIds)];
+  const andClauses: Prisma.ApplicationWhereInput[] = [advisoryApplicationScope()];
   if (round === 2) andClauses.push(round2Eligible);
   const tab = filters.tab ?? "awaiting";
   if (tab === "awaiting") andClauses.push(notYetReviewed(reviewerId, round));
@@ -139,14 +137,11 @@ export async function advisoryApplicationList(
   round: AdvisoryRound = 1,
 ) {
   const u = requirePermission(user, "advisory:review");
-  const depts = advisorDepartments(u.grants);
   const baseScope: Prisma.ApplicationWhereInput =
-    round === 2
-      ? { AND: [advisoryApplicationScope(depts), round2Eligible] }
-      : advisoryApplicationScope(depts);
-  const where = advisoryWhere(u.id, depts, round, filters);
+    round === 2 ? { AND: [advisoryApplicationScope(), round2Eligible] } : advisoryApplicationScope();
+  const where = advisoryWhere(u.id, round, filters);
 
-  const [total, awaiting, reviewed, filteredTotal, departmentRecords, assignedDepts] = await Promise.all([
+  const [total, awaiting, reviewed, filteredTotal, departmentRecords] = await Promise.all([
     prisma.application.count({ where: baseScope }),
     prisma.application.count({ where: { AND: [baseScope, notYetReviewed(u.id, round)] } }),
     prisma.application.count({ where: { AND: [baseScope, alreadyReviewed(u.id, round)] } }),
@@ -154,12 +149,6 @@ export async function advisoryApplicationList(
     prisma.application.count({ where }),
     prisma.department.findMany({
       where: { applications: { some: baseScope } },
-      select: { id: true, name: true, code: true },
-      orderBy: { name: "asc" },
-    }),
-    // All departments the advisor is assigned to — shown even when no applications exist yet.
-    prisma.department.findMany({
-      where: { id: { in: depts } },
       select: { id: true, name: true, code: true },
       orderBy: { name: "asc" },
     }),
@@ -240,7 +229,6 @@ export async function advisoryApplicationList(
       };
     }),
     departments: departmentRecords,
-    assignedDepts,
     counts: { total, awaiting, reviewed },
     pagination: { page: safePage, size, total: filteredTotal, pages },
   };
@@ -257,9 +245,8 @@ export async function advisoryQueueIds(
   round: AdvisoryRound = 1,
 ): Promise<string[]> {
   const u = requirePermission(user, "advisory:review");
-  const depts = advisorDepartments(u.grants);
   const rows = await prisma.application.findMany({
-    where: advisoryWhere(u.id, depts, round, filters),
+    where: advisoryWhere(u.id, round, filters),
     orderBy: advisoryOrderBy(filters.tab),
     take: 500,
     select: { id: true },
@@ -274,11 +261,8 @@ export async function advisoryApplicationDetail(
   round: AdvisoryRound = 1,
 ) {
   const u = requirePermission(user, "advisory:review");
-  const depts = advisorDepartments(u.grants);
   const scope: Prisma.ApplicationWhereInput =
-    round === 2
-      ? { AND: [advisoryApplicationScope(depts), round2Eligible] }
-      : advisoryApplicationScope(depts);
+    round === 2 ? { AND: [advisoryApplicationScope(), round2Eligible] } : advisoryApplicationScope();
   const app = await prisma.application.findFirst({
     where: { AND: [{ id: applicationId }, scope] },
     select: {
@@ -354,11 +338,8 @@ export async function recordAdvisoryReview(
   const p = advisorySchema.safeParse(input);
   if (!p.success)
     throw new ValidationError("Please correct the highlighted fields", z.flattenError(p.error).fieldErrors);
-  const depts = advisorDepartments(u.grants);
   const scope: Prisma.ApplicationWhereInput =
-    round === 2
-      ? { AND: [advisoryApplicationScope(depts), round2Eligible] }
-      : advisoryApplicationScope(depts);
+    round === 2 ? { AND: [advisoryApplicationScope(), round2Eligible] } : advisoryApplicationScope();
   const app = await prisma.application.findFirst({
     where: { AND: [{ id: applicationId }, scope] },
     select: { id: true },

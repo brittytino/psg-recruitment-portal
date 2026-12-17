@@ -1,7 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { ForbiddenError, UnauthenticatedError } from "~/modules/core/errors";
 import {
-  advisorDepartments,
   hasPermission,
   hodDepartments,
   isAdmin,
@@ -46,8 +45,7 @@ export function staffApplicationScope(user: SessionUser): Prisma.ApplicationWher
         },
       ]
     : [];
-  const advisorDepts = advisorDepartments(user.grants);
-  const advisor = isAdvisor(user.grants) ? [advisoryApplicationScope(advisorDepts)] : [];
+  const advisor = isAdvisor(user.grants) ? [advisoryApplicationScope()] : [];
   if (!hod.length && !advisor.length) return null;
   return hod.length && advisor.length ? { OR: [...hod, ...advisor] } : (hod[0] ?? advisor[0])!;
 }
@@ -68,18 +66,11 @@ export const ADVISORY_STATUSES = [
 ] as const;
 
 /**
- * External advisor scope: applicants assigned to the advisor's department(s), reviewed in parallel
- * with the HOD. Excludes drafts and research applications (which have no department).
- * An advisor with no department assigned yet sees nothing.
+ * External advisor scope: all applications in an advisory-eligible status, across every department.
+ * The advisor reviews in parallel with the HOD and is not restricted to any single department.
  */
-export function advisoryApplicationScope(departmentIds: string[]): Prisma.ApplicationWhereInput {
-  // No departments assigned → advisor sees nothing. The nil UUID is a valid UUID that is never
-  // used as an application id; using an empty string here would cause PostgreSQL to throw
-  // "invalid input syntax for type uuid: ''" on any query that hits this filter.
-  if (!departmentIds.length) return { id: "00000000-0000-0000-0000-000000000000" };
-  return {
-    AND: [{ status: { in: [...ADVISORY_STATUSES] } }, { vacancy: { departmentId: { in: departmentIds } } }],
-  };
+export function advisoryApplicationScope(): Prisma.ApplicationWhereInput {
+  return { status: { in: [...ADVISORY_STATUSES] } };
 }
 
 /** True for Super Admin, Admin and HR (institution-wide recruitment office access). */
