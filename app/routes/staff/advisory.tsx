@@ -119,8 +119,8 @@ export default function AdvisoryIndex({ loaderData }: Route.ComponentProps) {
         title="Advisory review"
         description={
           q.round === 2
-            ? "A second look, for applications where the Dean / Principal has made a final decision. Your opinion still does not change the application status."
-            : "All applications across every department, shown as soon as they reach HOD-review stage — you review in parallel with the HOD. Read the application and documents, then record your advisory opinion with a rating. Your opinion does not change the application status; the Dean / Principal makes the final decision."
+            ? "Round 2 — after the Dean / Principal has recorded a final decision (shortlisted / approved / rejected), those same applications appear here for a second advisory opinion. Use this to comment on the outcome. Your opinion does not change the status."
+            : "Round 1 — all applications across every department, shown as soon as they reach HOD-review stage. Read the application and documents, then record your advisory opinion and star rating. Your opinion does not change the application status; the Dean / Principal makes the final decision."
         }
         actions={
           counts.reviewed > 0 && (
